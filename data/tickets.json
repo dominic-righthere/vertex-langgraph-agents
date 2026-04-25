@@ -1,0 +1,12 @@
+[
+  {"id": "T-001", "subject": "Cannot log in to the web dashboard", "body": "I've tried three times to log in and keep getting 'Invalid credentials'. I reset the password twice. Using Chrome on macOS. Can you help?", "customer_tier": "standard"},
+  {"id": "T-002", "subject": "請求金額が想定より高額です", "body": "今月の請求額が前月の約3倍になっています。使用量に大きな変化はないはずです。内訳を確認していただけますか。契約は年間プラン、法人アカウントです。", "customer_tier": "enterprise"},
+  {"id": "T-003", "subject": "API returns 503 intermittently in ap-northeast-1", "body": "Over the past 24 hours, roughly 8% of our requests to the inference endpoint returned 503. Request IDs available on request. Region is asia-northeast1. This is blocking a production rollout scheduled for Friday.", "customer_tier": "enterprise"},
+  {"id": "T-004", "subject": "How do I cancel my subscription?", "body": "I need to cancel my account. Where do I go?", "customer_tier": "standard"},
+  {"id": "T-005", "subject": "Urgent: customer data visible in wrong tenant", "body": "A customer of ours just reported seeing another organization's record in their dashboard. We've paused the affected feature. This is a Sev-1 for us. Please escalate immediately.", "customer_tier": "enterprise"},
+  {"id": "T-006", "subject": "Feature request: per-project budget alerts", "body": "Would be great to set monthly budget thresholds per project with Slack notifications. We currently use a custom script that's flaky.", "customer_tier": "enterprise"},
+  {"id": "T-007", "subject": "ドキュメントのサンプルが動作しません", "body": "公式ドキュメントの Python クイックスタートをそのままコピーしましたが、認証エラーになります。APIキーは発行済み、環境変数も設定済みです。", "customer_tier": "standard"},
+  {"id": "T-008", "subject": "Refund request for duplicate charge", "body": "My card was charged twice for the March invoice. Transaction IDs: TX-8832, TX-8841. Please refund one of them.", "customer_tier": "standard"},
+  {"id": "T-009", "subject": "SAML SSO with Okta — group attribute not mapping", "body": "We have SAML SSO working but the 'groups' attribute from Okta isn't populating our role assignments. Attribute name on IdP side is 'user.memberOf'. Documentation suggests it should map to 'groups' claim. What are we missing?", "customer_tier": "enterprise"},
+  {"id": "T-010", "subject": "Is there a Japanese-speaking support representative available?", "body": "日本語でサポートをお願いできますでしょうか。契約書類の一部について確認したい点があります。", "customer_tier": "enterprise"}
+]

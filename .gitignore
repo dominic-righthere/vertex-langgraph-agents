@@ -1,0 +1,19 @@
+# local-only notes, never committed
+.work/
+
+# credentials — NEVER commit
+.env
+*.json
+!data/*.json
+
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store
+dist/
+*.egg-info/
+
+# LangGraph / LangChain caches
+.langgraph_cache/
+.langchain_cache/
