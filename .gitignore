@@ -1,6 +1,9 @@
 # local-only notes, never committed
 .work/
 
+# local Claude Code state (settings, scheduled tasks)
+.claude/
+
 # credentials — NEVER commit
 .env
 *.json

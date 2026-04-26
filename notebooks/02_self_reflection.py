@@ -33,7 +33,11 @@ from src.agents import build_graph
 load_dotenv()
 
 # %%
-TICKETS_PATH = Path(__file__).resolve().parents[1] / "data" / "tickets.json"
+try:
+    REPO_ROOT = Path(__file__).resolve().parents[1]
+except NameError:  # __file__ undefined under Jupyter kernel
+    REPO_ROOT = next(p for p in [Path.cwd(), *Path.cwd().parents] if (p / "pyproject.toml").exists())
+TICKETS_PATH = REPO_ROOT / "data" / "tickets.json"
 tickets = json.loads(TICKETS_PATH.read_text())
 
 
@@ -123,6 +127,37 @@ for tid, d in direct_map.items():
     })
 
 pd.DataFrame(deltas).sort_values("direct_conf")
+
+# %% [markdown]
+# ## Model comparison: 2.5 Flash (regional) vs 3.1 Flash-Lite (global)
+#
+# Re-runs the with-reflection graph under each model. The 2.5 run uses
+# asia-northeast1 (JP residency); the 3.1 run uses the global endpoint
+# (Gemini 3.x preview models do not serve from regional endpoints).
+# Compares total tokens, latency, escalation rate.
+#
+# Doubles graph runs and per-ticket spend, so this is opt-in:
+# set `RUN_MODEL_COMPARISON=1` in the environment before running this cell.
+
+# %%
+import os
+
+if os.environ.get("RUN_MODEL_COMPARISON") == "1":
+    rows = []
+    for model, region in [
+        ("gemini-2.5-flash", "asia-northeast1"),
+        ("gemini-3.1-flash-lite-preview", "global"),
+    ]:
+        os.environ["GEMINI_MODEL"] = model
+        os.environ["GCP_REGION"] = region
+        rs = run(build_graph(with_reflection=True), tickets)
+        rows.append({"model": model, "region": region, **totals(rs)})
+    model_comparison = pd.DataFrame(rows)
+else:
+    model_comparison = None
+    print("Set RUN_MODEL_COMPARISON=1 to run the 2.5-vs-3.1 sweep.")
+
+model_comparison
 
 # %% [markdown]
 # ## Qualitative diff on one ticket

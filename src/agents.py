@@ -21,8 +21,15 @@ Graph:
     Notebook 02 injects a `reflection` node between responder and the branch:
     responder → reflection → (confidence-gated branch as above)
 
-All calls go through Vertex AI Gemini via langchain-google-vertexai. Auth is via
-GOOGLE_APPLICATION_CREDENTIALS (service account JSON) — do NOT embed API keys.
+All calls go through Vertex AI Gemini via langchain-google-genai (the unified SDK
+that replaced langchain-google-vertexai's ChatVertexAI in LangChain 4.0). Auth is
+via Application Default Credentials with service-account impersonation — see
+docs/gcp-setup.md step 4. Do NOT embed API keys.
+
+Default model is `gemini-3.1-flash-lite-preview` on the `global` endpoint —
+Gemini 3.x preview models do not serve from regional endpoints (asia-northeast1
+returns 404). For JP data residency, set `GEMINI_MODEL=gemini-2.5-flash` and
+`GCP_REGION=asia-northeast1` — same code path, GA model, regional endpoint.
 
 Metrics are captured per call into the graph state; notebooks aggregate and print.
 """
@@ -34,7 +41,7 @@ import time
 from typing import Annotated, Literal, TypedDict
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_google_vertexai import ChatVertexAI
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
@@ -90,24 +97,35 @@ CONFIDENCE_THRESHOLD = 0.70
 
 # ── Helper: build a fresh Gemini client ─────────────────────────────────────────
 
-def gemini(temperature: float = 0.0, **kwargs) -> ChatVertexAI:
-    return ChatVertexAI(
-        model_name=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
+def gemini(temperature: float = 0.0, **kwargs) -> ChatGoogleGenerativeAI:
+    return ChatGoogleGenerativeAI(
+        model=os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite-preview"),
         project=os.environ["GCP_PROJECT"],
-        location=os.environ.get("GCP_REGION", "asia-northeast1"),
+        location=os.environ.get("GCP_REGION", "global"),
         temperature=temperature,
+        vertexai=True,
         **kwargs,
     )
 
 
 def _time_call(label: str, fn):
-    """Time a callable and return (result, metric_record)."""
+    """Time a callable and return (parsed_result, metric_record).
+
+    Supports two shapes:
+      - Plain AIMessage: pull usage_metadata directly.
+      - Structured output with include_raw=True: dict of {parsed, raw, parsing_error};
+        return parsed and pull usage_metadata from raw.
+    """
     t0 = time.perf_counter()
     res = fn()
     latency_ms = (time.perf_counter() - t0) * 1000
-    # Usage metadata placement varies by LC version; best-effort pull.
-    usage = getattr(res, "usage_metadata", {}) or {}
-    return res, {
+    if isinstance(res, dict) and "raw" in res:
+        parsed = res["parsed"]
+        usage = getattr(res["raw"], "usage_metadata", {}) or {}
+    else:
+        parsed = res
+        usage = getattr(res, "usage_metadata", {}) or {}
+    return parsed, {
         "node": label,
         "latency_ms": round(latency_ms, 1),
         "input_tokens": usage.get("input_tokens", 0),
@@ -123,7 +141,7 @@ def supervisor_node(state: TicketState) -> dict:
 
 
 def classifier_node(state: TicketState) -> dict:
-    llm = gemini(temperature=0).with_structured_output(ClassifyOutput)
+    llm = gemini(temperature=0).with_structured_output(ClassifyOutput, include_raw=True)
     system = SystemMessage(content=(
         "You are a senior support triage classifier. Output structured JSON only. "
         "Detect the language (ja or en). Pick the category (auth, billing, outage, "
@@ -144,7 +162,7 @@ def classifier_node(state: TicketState) -> dict:
 
 
 def responder_node(state: TicketState) -> dict:
-    llm = gemini(temperature=0.2).with_structured_output(ResponderOutput)
+    llm = gemini(temperature=0.2).with_structured_output(ResponderOutput, include_raw=True)
     lang = state["language"]
     system_text = (
         "You are a senior support engineer replying to a customer ticket. "
@@ -168,7 +186,7 @@ def responder_node(state: TicketState) -> dict:
 
 def reflection_node(state: TicketState) -> dict:
     """Critique the draft and revise. Used in notebook 02."""
-    llm = gemini(temperature=0).with_structured_output(ResponderOutput)
+    llm = gemini(temperature=0).with_structured_output(ResponderOutput, include_raw=True)
     lang = state["language"]
     system_text = (
         "You are reviewing a support response before it is sent to the customer. "
@@ -206,8 +224,11 @@ def escalator_node(state: TicketState) -> dict:
     )
 
     result, metric = _time_call("escalator", lambda: llm.invoke([SystemMessage(content=system_text), HumanMessage(content=user_text)]))
+    # langchain-google-genai 4.x returns AIMessage.content as a list of content-block dicts;
+    # AIMessage.text is the flattened string property (was a method pre-4.x).
+    brief = result.text if isinstance(result.content, list) else result.content
     return {
-        "escalation_brief": result.content,
+        "escalation_brief": brief,
         "final_response": state.get("revised_response") or state["draft_response"],
         "path": state.get("path", []) + ["escalator"],
         "metrics": [metric],

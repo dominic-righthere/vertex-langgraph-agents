@@ -20,14 +20,28 @@
 2. Search *"Vertex AI API"* → click it → **Enable**
 3. Wait ~30 seconds for activation
 
-## 4. Create a service account + download key
+## 4. Create a service account + grant impersonation (no key download)
 
-1. Left nav → **IAM & Admin** → **Service Accounts**
-2. Click **Create service account**
-3. Name: `vertex-notebook` — click **Create and continue**
-4. Role: search and add **Vertex AI User** — click **Continue** → **Done**
-5. Find the new service account in the list → click the actions menu (⋮) → **Manage keys**
-6. **Add key** → **Create new key** → **JSON** → **Create**. A JSON file downloads to your machine; save it somewhere stable (e.g. `~/.config/gcp/vertex-notebook.json`) and **never commit it to git**.
+> Google's current guidance (IAM best-practices doc) is to **avoid creating downloaded service-account keys**. Orgs created on or after 2024-05-03 have key creation blocked by default. The flow below uses **Application Default Credentials with impersonation** — short-lived tokens, no static key file on disk, audit logs still attribute calls to the `vertex-notebook` service account.
+
+You will need the [`gcloud` CLI](https://cloud.google.com/sdk/docs/install) installed locally.
+
+1. Left nav → **IAM & Admin** → **Service Accounts** → **Create service account**
+2. Name: `vertex-notebook` — click **Create and continue**
+3. Role: search and add **Vertex AI User** — click **Continue**
+4. **Grant users access to this service account** (still in the create-SA wizard) → under **Service account users role**, add **your own** Google account email and pick **Service Account Token Creator** (`roles/iam.serviceAccountTokenCreator`) — click **Done**
+5. From your terminal, grab project ID and authenticate via impersonation:
+
+   ```bash
+   export PROJECT_ID=vertex-langgraph-lab-123456     # your project ID
+   gcloud config set project "$PROJECT_ID"
+   gcloud auth application-default login \
+     --impersonate-service-account="vertex-notebook@${PROJECT_ID}.iam.gserviceaccount.com"
+   ```
+
+   This stores short-lived ADC at `~/.config/gcloud/application_default_credentials.json`. The SDK refreshes it automatically — you do not need to set `GOOGLE_APPLICATION_CREDENTIALS`. There is no long-lived key on disk.
+
+If your org already has the `iam.disableServiceAccountKeyCreation` policy enforced, this is the only path that works. Even if it is not enforced, prefer it over downloading a JSON key.
 
 ## 5. Configure the repo
 
@@ -39,13 +53,14 @@ cp .env.example .env
 Edit `.env`:
 
 ```
-GOOGLE_APPLICATION_CREDENTIALS=/Users/dom/.config/gcp/vertex-notebook.json
 GCP_PROJECT=vertex-langgraph-lab-123456
-GCP_REGION=asia-northeast1
-GEMINI_MODEL=gemini-2.5-flash
+GCP_REGION=global
+GEMINI_MODEL=gemini-3.1-flash-lite-preview
 ```
 
-> **Region note:** `asia-northeast1` = Tokyo. Keeps inference latency low and data-residency Japan-local — the pattern JP enterprise customers care about. For non-JP workloads, `us-central1` is a safe default.
+> No `GOOGLE_APPLICATION_CREDENTIALS` line — auth comes from the ADC + impersonation login in step 4. If you are working in a constrained environment that *requires* a key file, set `GOOGLE_APPLICATION_CREDENTIALS=/abs/path/to/key.json` and skip the impersonation login; everything else still works.
+
+> **Region note:** `global` is required for Gemini 3.x preview models — they do not serve from regional endpoints. For JP data residency, switch `GEMINI_MODEL=gemini-2.5-flash` and `GCP_REGION=asia-northeast1` (Tokyo). Same code path, GA model, regional endpoint.
 
 ## 6. Install deps + convert notebooks
 
@@ -70,8 +85,9 @@ If the first cells fail:
 
 | Error | Fix |
 |---|---|
-| `DefaultCredentialsError` | `GOOGLE_APPLICATION_CREDENTIALS` path is wrong or the JSON file is missing |
-| `PermissionDenied: vertexai.models.get` | Service account is missing the Vertex AI User role |
+| `DefaultCredentialsError` | ADC not initialized — re-run the `gcloud auth application-default login --impersonate-service-account=…` command from step 4 |
+| `Permission 'iam.serviceAccounts.getAccessToken' denied` | Your user is missing **Service Account Token Creator** on the `vertex-notebook` service account — fix in step 4 |
+| `PermissionDenied: vertexai.models.get` | The `vertex-notebook` service account is missing the **Vertex AI User** role |
 | `API has not been used in project X before or it is disabled` | Vertex AI API not enabled — go back to step 3 |
 | `NotFound: Publisher Model` | `GEMINI_MODEL` name doesn't match what's available in `GCP_REGION` — try `gemini-2.5-flash` in `us-central1` or `asia-northeast1` |
 
@@ -104,13 +120,15 @@ git push -u origin main
 
 ## Watchouts
 
-- **Do not commit the service-account JSON.** The `.gitignore` in the repo excludes `*.json` at root and explicitly allows `data/*.json` only. Keep your key file outside the repo.
+- **Why no JSON key on disk?** Per Google's IAM best-practices, downloaded service-account keys are a last-resort credential — long-lived, hard to rotate, easy to leak. ADC + impersonation issues short-lived tokens against the same service account, so audit logs and IAM bindings stay identical. The repo's `.gitignore` still excludes `*.json` (with a `!data/*.json` allowlist) as defense-in-depth in case anyone reverts to the key flow.
 - **Free-trial credits expire after 90 days.** The notebooks cost roughly $0.10–0.50 per full run at Gemini Flash rates — well within free-tier headroom.
 - **Rate limits.** First few invocations may rate-limit on a brand-new project. If you hit it, wait 60 seconds and rerun — Google raises quotas for verified accounts within minutes.
-- **Regional model availability.** Not every Gemini model is live in every region. If `asia-northeast1` doesn't have your target model, switch `GCP_REGION` to `us-central1` for the experiment.
+- **Regional model availability.** Not every Gemini model is live in every region. If `asia-northeast1` doesn't have your target model, switch `GCP_REGION` to `us-central1` for the experiment. Gemini 3.x preview models *only* serve from `global` — pointing at any specific region returns a 404.
 
 ## Watchouts for interviews
 
 - **"Why service account, not API key?"** — Enterprise-grade. IAM-controlled, rotatable, revokable, auditable. API keys leak in logs and repos. Service accounts match how GCP customers actually deploy.
+- **"And why ADC + impersonation instead of a downloaded JSON key?"** — Google's current best-practice doc treats downloaded keys as a last resort; orgs created post-2024-05-03 have key creation blocked by default. Impersonation issues short-lived tokens, leaves no static credential on disk, and still attributes Vertex AI calls to the same service-account principal in audit logs. It's the pattern that survives a real security review.
 - **"Why `asia-northeast1`?"** — Data residency for Japan customers. Latency local to the Tokyo region. Matches the procurement posture of JP enterprises.
 - **"How would you scale this to a real customer?"** — Replace the in-memory state with Firestore; replace synchronous `graph.invoke()` with LangGraph's streaming; add guardrails around the Escalator handoff (e.g. Cloud Tasks with a human reviewer). Happy to whiteboard the production architecture on request.
+- **"Why default to a 3.x preview model if the demo is about JP residency?"** — The demo bundles both. Default is `gemini-3.1-flash-lite-preview` (cheapest 3.x, fits free-trial budget); one env-var flip reverts to `gemini-2.5-flash` + `asia-northeast1` for the residency story. Notebook 02's `RUN_MODEL_COMPARISON=1` cell sweeps both back-to-back.

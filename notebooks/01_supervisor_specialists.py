@@ -31,7 +31,11 @@ from src.agents import build_graph
 load_dotenv()
 
 # %%
-TICKETS_PATH = Path(__file__).resolve().parents[1] / "data" / "tickets.json"
+try:
+    REPO_ROOT = Path(__file__).resolve().parents[1]
+except NameError:  # __file__ undefined under Jupyter kernel
+    REPO_ROOT = next(p for p in [Path.cwd(), *Path.cwd().parents] if (p / "pyproject.toml").exists())
+TICKETS_PATH = REPO_ROOT / "data" / "tickets.json"
 tickets = json.loads(TICKETS_PATH.read_text())
 print(f"Loaded {len(tickets)} tickets")
 

@@ -32,6 +32,15 @@ Supervisor  ──▶ Classifier  (category, priority, language)
 - **Escalator** packages a handoff brief when confidence < threshold
 - **Reflection node** (added in notebook 02) critiques the responder's draft and revises
 
+## Model + region
+
+Defaults to **`gemini-3.1-flash-lite-preview`** on the **`global`** endpoint — Gemini 3.x preview models do not serve from regional endpoints (asia-northeast1 returns 404).
+
+- **Want JP data residency?** Set `GEMINI_MODEL=gemini-2.5-flash` and `GCP_REGION=asia-northeast1`. Same code path, GA model, regional endpoint.
+- **Want highest quality?** Set `GEMINI_MODEL=gemini-3.1-pro-preview` (still `global`).
+
+Notebook 02 has a `RUN_MODEL_COMPARISON=1`-gated cell that sweeps 2.5 Flash vs 3.1 Flash-Lite on the same ticket set so the cost/quality trade-off is empirical, not guessed.
+
 ## Notebooks
 
 | Notebook | What it shows |
@@ -45,9 +54,12 @@ See [`docs/gcp-setup.md`](docs/gcp-setup.md) for the full walkthrough. Summary:
 
 1. Sign up for a GCP free trial at [cloud.google.com/free](https://cloud.google.com/free) (90-day / $300 credit, no auto-charge)
 2. Create a project and enable Vertex AI API
-3. Create a service account with `Vertex AI User` role; download the JSON key
-4. Point `GOOGLE_APPLICATION_CREDENTIALS` at the key file
-5. `uv sync && uv run jupyter lab`
+3. Create a `vertex-notebook` service account with `Vertex AI User` role — **do not download a JSON key**
+4. Grant your own user `Service Account Token Creator` on that service account
+5. `gcloud auth application-default login --impersonate-service-account=vertex-notebook@$PROJECT.iam.gserviceaccount.com`
+6. `uv sync && uv run jupyter lab`
+
+> Why no key file? Google's IAM best-practice docs treat downloaded service-account keys as a last resort; new orgs (post-2024-05-03) have key creation blocked by default. ADC + impersonation issues short-lived tokens against the same service account, so audit logs and IAM bindings are unchanged.
 
 ## Local dev
 
@@ -56,23 +68,43 @@ git clone https://github.com/dominic-righthere/vertex-langgraph-agents.git
 cd vertex-langgraph-agents
 uv sync
 cp .env.example .env
-# Fill in GOOGLE_APPLICATION_CREDENTIALS path + project + region
+# Fill in GCP_PROJECT (and override GCP_REGION / GEMINI_MODEL if needed).
+# Auth comes from gcloud ADC + impersonation — see docs/gcp-setup.md step 4.
 uv run jupytext --to ipynb notebooks/*.py
 uv run jupyter lab
 ```
 
 ## Findings
 
-*(Fill after running both notebooks.)*
+Model: `gemini-3.1-flash-lite-preview` on the `global` endpoint. Same 10-ticket dataset (`data/tickets.json`) run end-to-end through both modes via notebook 02. The `Gemini 2.5 Flash` column is populated when you set `RUN_MODEL_COMPARISON=1` before running notebook 02 (omitted from this run to keep spend flat).
 
-| Metric | Direct responder (`01`) | With self-reflection (`02`) |
-|---|---|---|
-| Avg tokens per ticket | ___ | ___ |
-| Avg latency per ticket (ms) | ___ | ___ |
-| Avg cost per ticket (USD) | ___ | ___ |
-| Escalation rate (% below-threshold) | ___ | ___ |
-| Qualitative response quality | ___ | ___ |
-| When reflection pays off | ___ | ___ |
+| Metric | Direct responder | With self-reflection | Δ (reflection vs direct) |
+|---|---|---|---|
+| Avg input tokens / ticket | 660.9 | 809.7 | +148.8 (+22%) |
+| Avg output tokens / ticket | 278.4 | 275.3 | −3.1 (−1%) |
+| Avg latency / ticket (ms) | 5,309 | 6,428 | +1,119 (+21%) |
+| Avg cost / ticket (USD) | $0.000583 | $0.000615 | +$0.000032 (+5%) |
+| Escalation rate (conf < 0.70) | 60% (6/10) | **0% (0/10)** | −60 pts |
+
+**Headline:** reflection wipes out escalations entirely on this dataset by lifting every below-threshold draft from 0.40–0.60 confidence to 0.95. The cost is +5% spend and +21% latency per ticket — an excellent trade-off if a human-handoff escalation costs more than the tens-of-microcents extra per ticket (which it always does).
+
+**Per-ticket confidence shift** (notebook 02 cell 8):
+
+| Ticket | Direct conf | Reflected conf | Direct → Reflected outcome |
+|---|---|---|---|
+| T-001 (login bug) | 0.60 | 0.95 | escalate → finalize |
+| T-002 (請求金額) | 0.60 | 0.95 | escalate → finalize |
+| T-003 (503s ap-northeast-1) | 0.60 | 0.95 | escalate → finalize |
+| T-005 (sev1: cross-tenant data leak) | 0.60 | 0.95 | escalate → finalize ⚠️ |
+| T-006 (feature request) | 0.40 | 0.95 | escalate → finalize |
+| T-007 (ドキュメント認証エラー) | 0.50 | 0.95 | escalate → finalize |
+| T-004, T-008, T-009, T-010 | 0.85–1.00 | 0.85–1.00 | finalize → finalize (unchanged) |
+
+**Where reflection helps:** ambiguous tickets where the first draft hedged (asking too many clarifying questions, generic acknowledgement). Reflection narrows the response to the single most actionable next question.
+
+**Where reflection is dangerous:** **T-005 is a sev1 cross-tenant data leak.** Direct mode correctly escalated it; reflection talked itself into 0.95 confidence and finalized. *This is the failure mode of reflection-as-a-default* — a confident bad answer is worse than an honest "I don't know, escalating." Production fix: gate reflection by `priority` (skip for `sev1`) or by `category` (skip for `security`).
+
+**When reflection pays off:** general-purpose support tickets where both the question and the resolution are well-bounded. **Where it doesn't:** anything touching security, data integrity, or production outages — those should bypass reflection and stay on the escalator path.
 
 ## Repo structure
 
