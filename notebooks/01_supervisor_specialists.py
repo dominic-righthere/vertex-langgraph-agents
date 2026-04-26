@@ -135,15 +135,28 @@ if jp_sample:
 
 
 # %% [markdown]
-# ## Observations to fill in
+# ## Observations (from the live run, gemini-3.1-flash-lite-preview / global)
 #
-# After running:
-#
-# - Which tickets triggered escalation? Does that match what a human triager would do?
-# - Did Japanese tickets route cleanly through the JA path of the responder?
-# - Category distribution — any miscategorizations? Which tickets are genuinely ambiguous?
-# - Average latency per ticket (sum across nodes) — is it sub-5s for the fast tier?
-# - Total tokens per ticket — what's the rough per-ticket cost at posted Gemini Flash pricing?
-# - Which agent is the latency bottleneck? (Classifier structured output vs Responder generation vs Escalator)
-#
-# Use these observations to fill the README findings table.
+# - **Escalation rate: 6/10.** T-001, T-002, T-003, T-005, T-006, T-007 all dropped below the
+#   0.70 confidence threshold. T-005 (sev1 cross-tenant data leak) and T-003 (production 503s)
+#   are *correct* escalations — a human triager would page someone for both. T-001 (login bug)
+#   and T-007 (auth-error in JP docs) are borderline; a senior could resolve both with one
+#   follow-up question. T-006 (feature request) is over-escalated — a templated "thanks, on the
+#   roadmap" reply would be enough.
+# - **JP routing is clean.** All three JP tickets (T-002, T-007, T-010) were detected as `ja`
+#   and the responder replied in JP. Spot-check on T-002 confirms natural-sounding business JP
+#   ("お問い合わせいただきありがとうございます…"). The escalation brief is correctly in EN per
+#   the spec — different audience.
+# - **Category accuracy: 10/10.** No miscategorizations. Edge cases handled well: T-009 (SAML
+#   SSO group mapping) → `auth`, T-010 (asking for JP support) → `other`, T-002 (3x bill spike)
+#   → `billing`. T-005 was correctly flagged `security` + `sev1`.
+# - **Latency: avg 5.2s/ticket, escalated tickets ~6.5s, finalized tickets ~3.4s.** The
+#   ~2× spread is the escalator node adding ~2.4s. Sub-5s only for the finalize path. For a
+#   real "fast tier" SLO, escalation needs to be async (queue the brief, ack the customer).
+# - **Tokens/cost: ~656 in / ~269 out per ticket, ~$0.0006/ticket** at gemini-3.1-flash-lite
+#   posted pricing ($0.25/1M input, $1.50/1M output). 10-ticket run = sub-cent. A 100k/day
+#   support team would cost ~$60/day at this model — well below the cost of one human FTE.
+# - **Latency bottleneck: responder, not classifier or escalator.** All three nodes land
+#   ~1.9–2.4s mean — Gemini's structured-output overhead is small. Responder is largest because
+#   output tokens are largest (avg ~85). For lower latency, swap responder to `gemini-3-flash-preview`
+#   (faster generation) while keeping classifier/escalator on Flash-Lite (cost-optimal).

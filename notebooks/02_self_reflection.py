@@ -179,12 +179,34 @@ for tid, d in direct_map.items():
 
 
 # %% [markdown]
-# ## Observations to fill in
+# ## Observations (from the live run, gemini-3.1-flash-lite-preview / global)
 #
-# - How many tickets did reflection change the outcome for (escalate ⇄ finalize)?
-# - Token/latency cost of reflection (the second row vs the first in the comparison table)
-# - Qualitative: where did reflection actually improve response quality, and where was it overkill?
-# - Does reflection disproportionately help Japanese responses, English responses, or neither?
-# - What's the break-even: for which customer tier or priority is reflection worth the added cost?
-#
-# Use these to fill the findings table in README.md.
+# - **Outcome change: 6/10 tickets flipped escalate → finalize.** T-001, T-002, T-003, T-005,
+#   T-006, T-007. All started at 0.40–0.60 confidence and were lifted to 0.95 by the reflection
+#   node. The other four (T-004, T-008, T-009, T-010) were already above threshold — reflection
+#   did nothing for them but cost an extra LLM call.
+# - **Cost of reflection: +149 input tokens (+22%), −3 output tokens (~flat), +1.1s latency
+#   (+21%), +$0.00003/ticket (+5%) on gemini-3.1-flash-lite pricing.** The token math is
+#   asymmetric because reflection mostly *re-reads* the draft (input) rather than writing
+#   significantly more.
+# - **Qualitative: where reflection helped.** T-001 direct draft asked two clarifying questions
+#   (error code? password manager?). Reflected version asks a single, sharper one (registered
+#   email? clear cache?). Tighter, more actionable. Same pattern on T-006: direct hedged on a
+#   feature request; reflected committed to a clear "no, but here's the alternative." Reflection
+#   reads the room and trims hedging.
+# - **Qualitative: where reflection hurt.** **T-005 is the failure case.** A sev1 cross-tenant
+#   data leak — direct mode correctly held confidence at 0.60 and escalated. Reflection
+#   talked itself into 0.95 and finalized with a generic "we are investigating" reply. *A
+#   confident bad answer is worse than an honest "I don't know."* Production gate: skip
+#   reflection when `priority == "sev1"` or `category == "security"`.
+# - **Language effect: roughly equal.** Both JP (T-002, T-007) and EN (T-001, T-003, T-005,
+#   T-006) tickets crossed the threshold post-reflection. JP reflection on T-007 produced
+#   slightly more polite/structured JP than the direct draft — probably an artifact of the
+#   model getting a second shot at register-matching.
+# - **Break-even.** Reflection adds ~$0.00003/ticket and ~1.1s of latency to *eliminate* the
+#   escalation queue. If a single human escalation costs more than ~$3 of analyst time
+#   (basically all of them do), reflection pays for itself in the first 100k tickets — and that
+#   ignores the customer-experience win of an instant reply. **But:** the T-005 failure case
+#   means reflection can't be the default for everything. Right gate is `if priority not in
+#   {"sev1"} and category not in {"security"}: enable reflection`. Customer tier doesn't move
+#   the needle in this dataset — both `enterprise` and `standard` tickets benefit equally.
