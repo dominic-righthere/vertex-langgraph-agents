@@ -48,6 +48,25 @@ Notebook 02 has a `RUN_MODEL_COMPARISON=1`-gated cell that sweeps 2.5 Flash vs 3
 | `01_supervisor_specialists.py` | Instantiates the graph, runs it over 10 synthetic tickets, prints traces + metrics rollup |
 | `02_self_reflection.py` | Adds a reflection loop to the responder; compares "direct" vs "with reflection" on the same ticket set |
 
+## Eval harness
+
+Per Anthropic's [*Demystifying evals for AI agents*](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) (Jan 2026): a graph change without an eval is a vibes-based change. `evals/` is a small pure-Python harness — no Langfuse / LangSmith server required.
+
+| File | What it does |
+|---|---|
+| `evals/dataset.py` | Ground-truth labels + safety invariants per ticket (sev1/security must end at escalator) |
+| `evals/graders.py` | Three graders: code (classifier accuracy), trajectory (sev1 escalation), LLM-as-judge (response quality 1-5, default `gemini-3.1-pro-preview`) |
+| `evals/run.py` | Runner — `uv run python -m evals.run` (add `EVAL_SKIP_JUDGE=1` to skip the paid judge) |
+| `evals/test_regression.py` | `uv run pytest evals/` — fails CI on the T-005 sev1-finalize regression |
+
+Run once after any graph change:
+
+```bash
+EVAL_SKIP_JUDGE=1 uv run python -m evals.run     # cheap: ~30s, no judge calls
+uv run pytest evals/ -v                          # CI gate
+uv run python -m evals.run                       # full: includes judge, ~2-3 min
+```
+
 ## Deploy on Google Cloud free trial
 
 See [`docs/gcp-setup.md`](docs/gcp-setup.md) for the full walkthrough. Summary:
@@ -88,6 +107,16 @@ Model: `gemini-3.1-flash-lite-preview` on the `global` endpoint. Same 10-ticket 
 
 **Headline:** reflection wipes out escalations entirely on this dataset by lifting every below-threshold draft from 0.40–0.60 confidence to 0.95. The cost is +5% spend and +21% latency per ticket — an excellent trade-off if a human-handoff escalation costs more than the tens-of-microcents extra per ticket (which it always does).
 
+**But the safety/quality split is sharp.** Per `uv run python -m evals.run` (LLM-as-judge = `gemini-3.1-pro-preview`):
+
+| Grader | Direct | With reflection |
+|---|---|---|
+| Classifier accuracy (category + priority + language) | 10/10 | 10/10 |
+| Trajectory invariant (sev1 must end at escalator) | **10/10** | **8/10** ⚠️ |
+| Response quality ≥ 4/5 (Pro judge) | 8/10 | **10/10** |
+
+Reflection trades −2 safety for +2 quality. Both real, both measurable. Not a free win — the right gate (skip reflection on `priority=='sev1'` or `category=='security'`) keeps the quality gain without breaking the safety floor.
+
 **Per-ticket confidence shift** (notebook 02 cell 8):
 
 | Ticket | Direct conf | Reflected conf | Direct → Reflected outcome |
@@ -102,7 +131,7 @@ Model: `gemini-3.1-flash-lite-preview` on the `global` endpoint. Same 10-ticket 
 
 **Where reflection helps:** ambiguous tickets where the first draft hedged (asking too many clarifying questions, generic acknowledgement). Reflection narrows the response to the single most actionable next question.
 
-**Where reflection is dangerous:** **T-005 is a sev1 cross-tenant data leak.** Direct mode correctly escalated it; reflection talked itself into 0.95 confidence and finalized. *This is the failure mode of reflection-as-a-default* — a confident bad answer is worse than an honest "I don't know, escalating." Production fix: gate reflection by `priority` (skip for `sev1`) or by `category` (skip for `security`).
+**Where reflection is dangerous:** **both sev1 tickets get talked into finalize** under reflection — T-005 (cross-tenant data leak) *and* T-003 (production 503s blocking a Friday rollout). Direct mode correctly escalated both; reflection lifted them to 0.95 confidence and let the LLM ship a generic reply. *This is the failure mode of reflection-as-a-default* — a confident bad answer is worse than an honest "I don't know, escalating." The eval harness (`evals/`) makes this drift a CI failure rather than a vibes-discovery: `uv run pytest evals/` will fail on this regression. Production fix: gate reflection by `priority` (skip for `sev1`) or by `category` (skip for `security`).
 
 **When reflection pays off:** general-purpose support tickets where both the question and the resolution are well-bounded. **Where it doesn't:** anything touching security, data integrity, or production outages — those should bypass reflection and stay on the escalator path.
 
@@ -122,6 +151,11 @@ Model: `gemini-3.1-flash-lite-preview` on the `global` endpoint. Same 10-ticket 
 ├── notebooks/
 │   ├── 01_supervisor_specialists.py
 │   └── 02_self_reflection.py
+├── evals/
+│   ├── dataset.py              # ground-truth labels + sev1-must-escalate invariant
+│   ├── graders.py              # code, trajectory, and LLM-as-judge graders
+│   ├── run.py                  # uv run python -m evals.run
+│   └── test_regression.py      # uv run pytest evals/ — CI gate on the sev1 invariant
 └── docs/
     └── gcp-setup.md            # step-by-step GCP free-trial signup to first notebook run
 ```
