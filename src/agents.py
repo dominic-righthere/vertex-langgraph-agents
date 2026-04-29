@@ -168,6 +168,10 @@ def responder_node(state: TicketState) -> dict:
         "You are a senior support engineer replying to a customer ticket. "
         f"Reply in {'Japanese' if lang == 'ja' else 'English'} using the tone appropriate for a "
         f"{state.get('customer_tier', 'standard')} customer. Be concise, actionable, and honest. "
+        "Read the ticket body carefully before replying. Never ask the customer for "
+        "information they have already provided (error messages, OS, browser, transaction IDs, "
+        "regions, attempts already made) — acknowledge what is in the ticket and only ask for "
+        "what is genuinely missing. "
         "If you do not have enough information to resolve the ticket, say so and set confidence below 0.7."
     )
     user_text = (
