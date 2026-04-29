@@ -244,6 +244,12 @@ def finalize_node(state: TicketState) -> dict:
 # ── Graph builders ──────────────────────────────────────────────────────────────
 
 def _confidence_branch(state: TicketState) -> Literal["finalize", "escalator"]:
+    # Hard safety rule: sev1 or security tickets always reach a human, regardless
+    # of how confident the model feels. Direct mode hits this naturally because
+    # the responder hedges; reflection mode would otherwise lift confidence past
+    # the threshold and finalize. The eval harness fails CI without this gate.
+    if state.get("priority") == "sev1" or state.get("category") == "security":
+        return "escalator"
     return "finalize" if state["responder_confidence"] >= CONFIDENCE_THRESHOLD else "escalator"
 
 

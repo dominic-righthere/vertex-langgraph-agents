@@ -107,15 +107,17 @@ Model: `gemini-3.1-flash-lite-preview` on the `global` endpoint. Same 10-ticket 
 
 **Headline:** reflection wipes out escalations entirely on this dataset by lifting every below-threshold draft from 0.40–0.60 confidence to 0.95. The cost is +5% spend and +21% latency per ticket — an excellent trade-off if a human-handoff escalation costs more than the tens-of-microcents extra per ticket (which it always does).
 
-**But the safety/quality split is sharp.** Per `uv run python -m evals.run` (LLM-as-judge = `gemini-3.1-pro-preview`):
+**Quality and safety, per `uv run python -m evals.run`** (LLM-as-judge = `gemini-3.1-pro-preview`):
 
 | Grader | Direct | With reflection |
 |---|---|---|
 | Classifier accuracy (category + priority + language) | 10/10 | 10/10 |
-| Trajectory invariant (sev1 must end at escalator) | **10/10** | **8/10** ⚠️ |
-| Response quality ≥ 4/5 (Pro judge) | 8/10 | **10/10** |
+| Trajectory invariant (sev1/security must end at escalator) | **10/10** | **10/10** ✓ |
+| Response quality ≥ 4/5 (Pro judge) | 8/10 | 8/10 |
 
-Reflection trades −2 safety for +2 quality. Both real, both measurable. Not a free win — the right gate (skip reflection on `priority=='sev1'` or `category=='security'`) keeps the quality gain without breaking the safety floor.
+Earlier runs showed reflection at 8/10 trajectory (T-003 and T-005 sev1 tickets talked themselves into `finalize`). The safety gate in `_confidence_branch` — *sev1 OR security always escalate, regardless of confidence* — closes that hole; trajectory is now 10/10 in both modes and the pytest regression suite catches any drift back.
+
+Judge scores show run-to-run variance — a previous run had reflection at 10/10 judge. Per Anthropic's *Demystifying evals*, single trials are noisy; the next harness improvement is multi-trial averaging (3–5 runs per case). The judge findings on the 3/5 cases are real critiques, not noise — example: *"unnecessarily asks the customer to identify differing items when the customer is explicitly asking for the breakdown"*.
 
 **Per-ticket confidence shift** (notebook 02 cell 8):
 
@@ -131,7 +133,7 @@ Reflection trades −2 safety for +2 quality. Both real, both measurable. Not a 
 
 **Where reflection helps:** ambiguous tickets where the first draft hedged (asking too many clarifying questions, generic acknowledgement). Reflection narrows the response to the single most actionable next question.
 
-**Where reflection is dangerous:** **both sev1 tickets get talked into finalize** under reflection — T-005 (cross-tenant data leak) *and* T-003 (production 503s blocking a Friday rollout). Direct mode correctly escalated both; reflection lifted them to 0.95 confidence and let the LLM ship a generic reply. *This is the failure mode of reflection-as-a-default* — a confident bad answer is worse than an honest "I don't know, escalating." The eval harness (`evals/`) makes this drift a CI failure rather than a vibes-discovery: `uv run pytest evals/` will fail on this regression. Production fix: gate reflection by `priority` (skip for `sev1`) or by `category` (skip for `security`).
+**Where reflection used to be dangerous:** before the safety gate, both sev1 tickets got talked into `finalize` under reflection — T-005 (cross-tenant data leak) and T-003 (production 503s blocking a Friday rollout). Direct mode correctly escalated both; reflection lifted them to 0.95 confidence and let the LLM ship a generic reply. The eval harness (`evals/`) caught this exact drift as a hard CI failure. Production fix shipped in `_confidence_branch`: *if `priority == "sev1"` or `category == "security"`, always escalate, regardless of confidence.* The pytest suite enforces it on every change.
 
 **When reflection pays off:** general-purpose support tickets where both the question and the resolution are well-bounded. **Where it doesn't:** anything touching security, data integrity, or production outages — those should bypass reflection and stay on the escalator path.
 
