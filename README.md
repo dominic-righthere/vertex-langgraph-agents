@@ -65,7 +65,10 @@ Run once after any graph change:
 EVAL_SKIP_JUDGE=1 uv run python -m evals.run     # cheap: ~30s, no judge calls
 uv run pytest evals/ -v                          # CI gate
 uv run python -m evals.run                       # full: includes judge, ~2-3 min
+EVAL_TRIALS=3 uv run python -m evals.run         # multi-trial — recommended pre-merge
 ```
+
+**Multi-trial averaging.** Single LLM-judge runs are noisy; Anthropic's *Demystifying evals* recommends multiple trials per task. Set `EVAL_TRIALS=N` and the runner aggregates per case: trajectory and classifier require *unanimous* pass across trials (safety floor never gets averaged), judge passes when the *median* score clears 4/5. Stable failures stay flagged; one-off variance gets smoothed.
 
 ## Deploy on Google Cloud free trial
 
@@ -117,7 +120,7 @@ Model: `gemini-3.1-flash-lite-preview` on the `global` endpoint. Same 10-ticket 
 
 Earlier runs showed reflection at 8/10 trajectory (T-003 and T-005 sev1 tickets talked themselves into `finalize`). The safety gate in `_confidence_branch` — *sev1 OR security always escalate, regardless of confidence* — closes that hole; trajectory is now 10/10 in both modes and the pytest regression suite catches any drift back.
 
-Judge scores show run-to-run variance — a previous run had reflection at 10/10 judge. Per Anthropic's *Demystifying evals*, single trials are noisy; the next harness improvement is multi-trial averaging (3–5 runs per case). The judge findings on the 3/5 cases are real critiques, not noise — example: *"unnecessarily asks the customer to identify differing items when the customer is explicitly asking for the breakdown"*.
+Judge scores show run-to-run variance: an earlier single-trial run had reflection at 10/10 judge, the next at 8/10. The harness now supports `EVAL_TRIALS=N` aggregation — a 2-trial run on direct mode flagged **T-001 as a stable failure** (median 3/5 across both trials: *"misses that the user already provided 'Invalid credentials' — feels like an inattentive canned response"*). Real critique, reproducible across trials, not noise.
 
 **Per-ticket confidence shift** (notebook 02 cell 8):
 
